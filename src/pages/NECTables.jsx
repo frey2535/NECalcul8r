@@ -26,7 +26,6 @@ const GROUPS = [
   { label: "Recreational Vehicles", sub: "Article 551", prefix: "551", emoji: "🚐" },
   { label: "Marinas & Boatyards", sub: "Article 555", prefix: "555", emoji: "⚓" },
   { label: "General Reference", sub: "IEEE / NEC", prefix: "general", emoji: "📐" },
-  { label: "Annex D Examples", sub: "NEC 2017 Annex D — Worked Calculations", prefix: "annex_d", emoji: "📝" },
 ];
 
 function tableDisplayKey(table) {
