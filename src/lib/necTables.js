@@ -1383,12 +1383,6 @@ export const NEC_TABLES = [
   },
 ];
 
-// ─── NEC 2017 Annex D — Worked Calculation Examples ────────────────
-import { ANNEX_D_EXAMPLES } from "@/data/nec/annexDExamples";
-
-// Append all Annex D examples to the master table list
-NEC_TABLES.push(...ANNEX_D_EXAMPLES);
-
 /** Lookup helper: get tables by their id */
 export function getTableById(id) {
   return NEC_TABLES.find(t => t.id === id);
