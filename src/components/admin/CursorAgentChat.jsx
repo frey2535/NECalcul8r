@@ -1,10 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLocation } from "react-router-dom";
-import { ExternalLink, MessageSquare, RefreshCw, Send, X } from "lucide-react";
 import { base44 } from "@/api/base44Client";
 import { askAssistant } from "@/components/NecAccuracyChat";
-import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import SisterCursorAgentPanel, { SisterCursorAgentLauncher } from "@/components/platform/SisterCursorAgentPanel";
 import { useAuth } from "@/lib/AuthContext";
 import { useNECYear } from "@/context/NECYearContext";
 import { getResolvedEntitlement } from "@/lib/pricing";
@@ -14,6 +13,9 @@ import {
 } from "@/lib/agentScreenContext";
 
 const STORAGE_KEY = "necalcul8r-cursor-agent-session-v1";
+const PANEL_KEY = "necalcul8r.cursor.agent.panel";
+const OPEN_KEY = "necalcul8r.cursor.agent.panel.open";
+const DRAFT_KEY = "necalcul8r.cursor.agent.panel.draft";
 const ACTIVE_RUN = new Set(["CREATING", "RUNNING", "QUEUED", "PENDING"]);
 
 function isActiveRunStatus(status) {
@@ -34,11 +36,101 @@ function loadStoredSession() {
 
 function saveStoredSession(session) {
   try {
-    if (!session) localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    if (!session?.agentId) {
+      if (!session) localStorage.removeItem(STORAGE_KEY);
+      return;
+    }
+    const persistable = {
+      ...session,
+      messages: (session.messages || []).map(({ screenshot, ...rest }) => rest),
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable));
   } catch {
     // ignore quota / private mode
   }
+}
+
+function readSessionFlag(key, fallback) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (raw == null) return fallback;
+    return raw;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeSessionFlag(key, value) {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+async function captureScreen() {
+  const root = document.body;
+  const { default: html2canvas } = await import("html2canvas");
+  const canvas = await html2canvas(root, {
+    backgroundColor: "#ffffff",
+    logging: false,
+    useCORS: false,
+    scale: Math.min(1, 1280 / Math.max(root.clientWidth, 1)),
+    onclone: (clonedDocument) => {
+      clonedDocument.querySelectorAll(
+        "[data-sister-cursor-agent], input, textarea, select, [contenteditable]",
+      ).forEach((el) => {
+        el.style.setProperty("visibility", "hidden", "important");
+      });
+    },
+  });
+  return canvas.toDataURL("image/jpeg", 0.72);
+}
+
+function DiscussAgentModeBar({ mode, onModeChange }) {
+  const [host, setHost] = useState(null);
+
+  useLayoutEffect(() => {
+    const panel = document.querySelector("[data-sister-cursor-agent]");
+    const checkboxLabel = panel?.querySelector("label");
+    if (!checkboxLabel?.parentElement) {
+      setHost(null);
+      return undefined;
+    }
+    const bar = document.createElement("div");
+    bar.setAttribute("data-cursor-agent-mode-bar", "true");
+    checkboxLabel.parentElement.insertBefore(bar, checkboxLabel);
+    setHost(bar);
+    return () => {
+      bar.remove();
+      setHost(null);
+    };
+  }, []);
+
+  if (!host) return null;
+  return createPortal(
+    <div className="flex flex-nowrap items-center gap-2 px-1">
+      <button
+        type="button"
+        className={`shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+          mode === "discuss" ? "border-blue-500 bg-blue-50 text-blue-700" : "border-border text-muted-foreground"
+        }`}
+        onClick={() => onModeChange("discuss")}
+      >
+        Discuss (immediate)
+      </button>
+      <button
+        type="button"
+        className={`shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+          mode === "agent" ? "border-blue-500 bg-blue-50 text-blue-700" : "border-border text-muted-foreground"
+        }`}
+        onClick={() => onModeChange("agent")}
+      >
+        Send to Cloud Agent
+      </button>
+    </div>,
+    host,
+  );
 }
 
 /**
@@ -55,23 +147,33 @@ export default function CursorAgentChat({
   const { year } = useNECYear();
   const entitlement = getResolvedEntitlement(user);
   const [session, setSession] = useState(() => initialSession || loadStoredSession());
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => readSessionFlag(DRAFT_KEY, "") || "");
+  const [open, setOpen] = useState(() => readSessionFlag(OPEN_KEY, "0") === "1");
+  const [attachShot, setAttachShot] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [live, setLive] = useState(null);
   const [mode, setMode] = useState("discuss"); // discuss | agent
-  const bottomRef = useRef(null);
 
   useEffect(() => {
     if (initialSession?.agentId) {
       setSession(initialSession);
       saveStoredSession(initialSession);
+      setOpen(true);
     }
   }, [initialSession]);
 
   useEffect(() => {
-    saveStoredSession(session);
+    if (session?.agentId) saveStoredSession(session);
   }, [session]);
+
+  useEffect(() => {
+    writeSessionFlag(OPEN_KEY, open ? "1" : "0");
+  }, [open]);
+
+  useEffect(() => {
+    writeSessionFlag(DRAFT_KEY, draft);
+  }, [draft]);
 
   const messages = useMemo(() => session?.messages || [], [session]);
 
@@ -105,6 +207,7 @@ export default function CursorAgentChat({
             text: resultText,
             runId: run.runId,
             at: run.updatedAt || new Date().toISOString(),
+            prUrl: run?.git?.prUrl || "",
           });
         }
       }
@@ -141,30 +244,43 @@ export default function CursorAgentChat({
     };
   }, [session?.agentId, refreshStatus]);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, live?.run?.status, busy]);
+  const runStatus = live?.run?.status || session?.runStatus || "UNKNOWN";
+  const agentStatus = live?.agent?.status || session?.status || "UNKNOWN";
+  const waiting = Boolean(session?.agentId) && (
+    isActiveRunStatus(runStatus)
+    || (String(agentStatus).toUpperCase() === "ACTIVE" && isActiveRunStatus(runStatus))
+  );
 
-  if (!session?.agentId) return null;
-
-  const runStatus = live?.run?.status || session.runStatus || "UNKNOWN";
-  const agentStatus = live?.agent?.status || session.status || "UNKNOWN";
-  const waiting = isActiveRunStatus(runStatus)
-    || (String(agentStatus).toUpperCase() === "ACTIVE" && isActiveRunStatus(runStatus));
-  const branches = live?.run?.git?.branches || session.git?.branches || [];
-  const agentContext = [
-    `agentId=${session.agentId}`,
-    `name=${session.name || ""}`,
-    `agentStatus=${agentStatus}`,
-    `runStatus=${runStatus}`,
-    branches.length ? `branches=${branches.map((b) => b.branch || b.prUrl).filter(Boolean).join(", ")}` : null,
-  ].filter(Boolean).join("\n");
+  const collectScreen = (screenshot) => {
+    const screen = collectAgentScreenContext({
+      pathname: location.pathname,
+      search: location.search,
+      hash: location.hash,
+      necYear: year,
+      user,
+      entitlementLabel: entitlement?.label || entitlement?.planKey || "",
+    });
+    if (screenshot) {
+      screen.screenshotAttached = true;
+      screen.screenshotNote = "Owner attached a viewport screenshot in the chat. Inputs and the agent panel were hidden. The image itself is shown on the user message, not sent as raw bytes.";
+    }
+    return screen;
+  };
 
   const appendMessage = (message) => {
-    setSession((current) => current ? {
-      ...current,
-      messages: [...(current.messages || []), message],
-    } : current);
+    setSession((current) => {
+      if (current) {
+        return {
+          ...current,
+          messages: [...(current.messages || []), message],
+        };
+      }
+      return {
+        agentId: null,
+        name: "Cursor session",
+        messages: [message],
+      };
+    });
   };
 
   const sendDiscuss = async () => {
@@ -172,11 +288,18 @@ export default function CursorAgentChat({
     if (!text || busy || !discussAllowed) return;
     setBusy(true);
     setError("");
+    let screenshot = "";
+    try {
+      if (attachShot) screenshot = await captureScreen();
+    } catch {
+      screenshot = "";
+    }
     const userMessage = {
       id: `user-discuss-${Date.now()}`,
       role: "user",
       kind: "discuss",
       text,
+      screenshot,
       at: new Date().toISOString(),
     };
     appendMessage(userMessage);
@@ -186,14 +309,13 @@ export default function CursorAgentChat({
         .filter((item) => item.role === "user" || item.role === "assistant")
         .slice(-30)
         .map((item) => ({ role: item.role, content: item.text }));
-      const screen = collectAgentScreenContext({
-        pathname: location.pathname,
-        search: location.search,
-        hash: location.hash,
-        necYear: year,
-        user,
-        entitlementLabel: entitlement?.label || entitlement?.planKey || "",
-      });
+      const agentContext = [
+        session?.agentId ? `agentId=${session.agentId}` : null,
+        session?.name ? `name=${session.name}` : null,
+        `agentStatus=${agentStatus}`,
+        `runStatus=${runStatus}`,
+      ].filter(Boolean).join("\n");
+      const screen = collectScreen(screenshot);
       const reply = await askAssistant({
         messages: history,
         agentContext: [agentContext, formatAgentScreenContext(screen)].filter(Boolean).join("\n\n"),
@@ -218,20 +340,29 @@ export default function CursorAgentChat({
     if (!text || !session?.agentId || waiting) return;
     setBusy(true);
     setError("");
+    let screenshot = "";
+    try {
+      if (attachShot) screenshot = await captureScreen();
+    } catch {
+      screenshot = "";
+    }
     try {
       appendMessage({
         id: `user-agent-${Date.now()}`,
         role: "user",
         kind: "agent",
         text,
+        screenshot,
         at: new Date().toISOString(),
       });
       setDraft("");
 
+      const screen = collectScreen(screenshot);
       const response = await base44.functions.invoke("cursor-agent-session", {
         action: "followup",
         agentId: session.agentId,
         prompt: text,
+        screenContext: screen,
       });
       const payload = response?.data || response || {};
       const run = payload.run || {};
@@ -250,175 +381,63 @@ export default function CursorAgentChat({
   };
 
   const onSend = () => {
-    if (mode === "agent") return sendFollowUp();
+    if (mode === "agent") {
+      if (!session?.agentId) {
+        setError("Start a Cloud Agent run first, then use Send to Cloud Agent.");
+        return;
+      }
+      if (waiting) {
+        setError("Wait for the current Cloud Agent run to finish.");
+        return;
+      }
+      return sendFollowUp();
+    }
+    if (!discussAllowed) {
+      setError("Upgrade to a paid plan to discuss in this chat.");
+      return;
+    }
     return sendDiscuss();
   };
 
+  if (!open) {
+    return <SisterCursorAgentLauncher onOpen={() => setOpen(true)} />;
+  }
+
   return (
-    <div className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wide text-blue-600">Cloud Agent + discussion</p>
-          <h2 className="text-lg font-black text-foreground flex items-center gap-2">
-            <MessageSquare className="h-5 w-5 text-blue-600" />
-            {session.name || "Cloud Agent"}
-          </h2>
-          <p className="mt-1 text-xs text-muted-foreground font-mono break-all">{session.agentId}</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Agent: <span className="font-semibold text-foreground">{agentStatus}</span>
-            {" · "}
-            Run: <span className="font-semibold text-foreground">{runStatus}</span>
-            {waiting ? " · agent working…" : " · ready"}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Use <span className="font-semibold text-foreground">Discuss</span> for immediate back-and-forth (like this chat).
-            Use <span className="font-semibold text-foreground">Send to agent</span> only when you want another Cloud Agent run.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => refreshStatus().catch(() => {})}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
-          {session.url && (
-            <a
-              href={session.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted"
-            >
-              Open on Cursor.com <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
-            onClick={() => {
-              setSession(null);
-              saveStoredSession(null);
-              onClear?.();
-            }}
-          >
-            <X className="h-3.5 w-3.5" />
-            End view
-          </Button>
-        </div>
-      </div>
-
-      {branches.length > 0 && (
-        <div className="rounded-xl border border-border bg-background p-3 text-xs space-y-1">
-          {branches.map((branch) => (
-            <div key={`${branch.branch}-${branch.prUrl || ""}`} className="flex flex-wrap gap-2">
-              {branch.branch && <span className="font-mono text-foreground">{branch.branch}</span>}
-              {branch.prUrl && (
-                <a href={branch.prUrl} target="_blank" rel="noreferrer" className="font-semibold text-blue-600 underline">
-                  Pull request
-                </a>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="min-h-[16rem] max-h-[min(70vh,36rem)] overflow-y-auto rounded-xl border border-border bg-background p-3 space-y-3">
-        {messages.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            Session started. Discuss anytime — or wait for the agent result, then keep talking.
-          </p>
-        )}
-        {messages.map((message) => (
-          <div
-            key={message.id}
-            className={`rounded-xl px-3 py-2 text-sm whitespace-pre-wrap break-words ${
-              message.role === "user"
-                ? "ml-6 bg-blue-600 text-white"
-                : "mr-6 bg-muted text-foreground"
-            }`}
-          >
-            <p className="mb-1 text-[10px] font-bold uppercase tracking-wide opacity-70">
-              {message.role === "user"
-                ? (message.kind === "agent" ? "You → agent" : "You")
-                : (message.kind === "discuss" ? "Assistant" : "Cloud Agent")}
-            </p>
-            {message.text}
-          </div>
-        ))}
-        {waiting && (
-          <p className="text-xs font-semibold text-muted-foreground animate-pulse">
-            Cloud Agent is working… you can still Discuss below.
-          </p>
-        )}
-        {busy && mode === "discuss" && (
-          <p className="text-xs font-semibold text-muted-foreground animate-pulse">Assistant is thinking…</p>
-        )}
-        <div ref={bottomRef} />
-      </div>
-
-      {error && (
-        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{error}</p>
-      )}
-
-      <div className="space-y-2">
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
-              mode === "discuss" ? "border-blue-500 bg-blue-50 text-blue-700" : "border-border text-muted-foreground"
-            }`}
-            onClick={() => setMode("discuss")}
-          >
-            Discuss (immediate)
-          </button>
-          <button
-            type="button"
-            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
-              mode === "agent" ? "border-blue-500 bg-blue-50 text-blue-700" : "border-border text-muted-foreground"
-            }`}
-            onClick={() => setMode("agent")}
-          >
-            Send to Cloud Agent
-          </button>
-        </div>
-        <Textarea
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          rows={3}
-          placeholder={
-            mode === "agent"
-              ? "Task for the Cloud Agent (runs after current job finishes)…"
-              : "Discuss here like a normal agent chat — ask, clarify, iterate…"
-          }
-          className="text-sm"
-          disabled={busy}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              onSend();
-            }
-          }}
-        />
-        <Button
-          type="button"
-          className="gap-2"
-          disabled={
-            busy
-            || !draft.trim()
-            || (mode === "agent" && waiting)
-            || (mode === "discuss" && !discussAllowed)
-          }
-          onClick={onSend}
-        >
-          <Send className="h-4 w-4" />
-          {busy
-            ? "Sending…"
-            : mode === "agent"
-              ? (waiting ? "Wait for current agent run" : "Send to Cloud Agent")
-              : "Send discussion"}
-        </Button>
-      </div>
-    </div>
+    <>
+      <SisterCursorAgentPanel
+        title="NECalcul8r Cursor Agent"
+        screenLabel={location.pathname}
+        modelLabel="composer-2.5"
+        configured={true}
+        sessions={[{ id: session?.agentId || "current", name: session?.name || "Cursor session" }]}
+        activeSessionId={session?.agentId || "current"}
+        messages={(session?.messages || []).map((message) => ({
+          id: message.id,
+          role: message.role,
+          content: message.text,
+          prUrl: message.prUrl || "",
+          screenshot: message.screenshot || "",
+        }))}
+        streamText={waiting ? "Cloud Agent is working…" : busy ? "Assistant is thinking…" : ""}
+        error={error}
+        prUrl={session?.git?.prUrl || ""}
+        agentUrl={session?.url || ""}
+        attachShot={attachShot}
+        input={draft}
+        busy={busy}
+        emptyHint="Ask for a fix. Discuss for an immediate reply, or send it to the Cloud Agent to open a pull request."
+        panelStorageKey={PANEL_KEY}
+        onOpenChange={setOpen}
+        onRefresh={() => refreshStatus().catch(() => {})}
+        onNew={() => { setSession(null); saveStoredSession(null); onClear?.(); }}
+        onSelectSession={() => {}}
+        onAttachShot={setAttachShot}
+        onInput={setDraft}
+        onSend={onSend}
+      />
+      <DiscussAgentModeBar mode={mode} onModeChange={setMode} />
+    </>
   );
 }
 
