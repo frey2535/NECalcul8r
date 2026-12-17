@@ -108,6 +108,7 @@ export default function Profile() {
       await refreshApp(window.__necalcul8rPendingUpdate?.targetSha);
     } catch {
       setRefreshing(false);
+      window.location.reload();
     }
   };
 

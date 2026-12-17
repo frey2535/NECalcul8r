@@ -1,4 +1,4 @@
-const CACHE = "necalcul8r-shell-v9";
+const CACHE = "necalcul8r-shell-v10";
 const SHELL_ASSETS = ["/logo.png", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {
@@ -30,7 +30,7 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  if (event.data?.type === "NECALCUL8R_SKIP_WAITING") {
+  if (event.data?.type === "NECALCUL8R_SKIP_WAITING" || event.data?.type === "SKIP_WAITING") {
     self.skipWaiting();
   }
   if (event.data?.type === "NECALCUL8R_CLEAR_CACHES") {

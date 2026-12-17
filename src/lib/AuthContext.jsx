@@ -1,7 +1,7 @@
 import React, { createContext, useState, useContext, useEffect } from "react";
 import { base44 } from "@/api/base44Client";
 
-const AuthContext = createContext();
+export const AuthContext = createContext();
 const AUTH_STARTUP_TIMEOUT_MS = 10000;
 
 function withTimeout(promise, ms, message) {

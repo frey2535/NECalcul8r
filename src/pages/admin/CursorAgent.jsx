@@ -16,7 +16,8 @@ import {
   markPlatformNotificationRead,
 } from "@/api/platformNotifications";
 import NecAccuracyChat from "@/components/NecAccuracyChat";
-import CursorAgentChat, { buildInitialChatSession } from "@/components/admin/CursorAgentChat";
+import { buildInitialChatSession } from "@/components/admin/CursorAgentChat";
+import { openCursorAgentPanel } from "@/lib/cursorAgentPanel";
 import { canUseNecAccuracyAssistant } from "@/lib/pricing";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -148,20 +149,19 @@ export default function CursorAgent() {
       const url = payload.url || (agentId ? `https://cursor.com/agents/${agentId}` : null);
       const normalized = { ...payload, agentId, url };
       setResult(normalized);
-      setChatSession(buildInitialChatSession({
+      const session = buildInitialChatSession({
         agentId,
         runId: payload.runId || null,
         name: payload.name || name.trim() || mission.defaultName,
         url,
         prompt: prompt.trim(),
         status: payload.status || "ACTIVE",
-      }));
+      });
+      setChatSession(session);
+      openCursorAgentPanel({ session });
       toast({
         title: "Cloud Agent started",
         description: "Discuss anytime in chat. Use Send to agent only for another Cloud Agent run.",
-      });
-      window.requestAnimationFrame(() => {
-        document.getElementById("cursor-in-app-session")?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
     } catch (nextError) {
       setError(nextError?.message || "Could not start Cursor Cloud Agent.");
@@ -220,15 +220,19 @@ export default function CursorAgent() {
         disabledReason="Upgrade to a paid plan to unlock in-app discussion chat (same boundary as NEC Tables). Platform admins always have access."
       />
 
-      <div id="cursor-in-app-session">
-        <CursorAgentChat
-          initialSession={chatSession}
-          discussAllowed={assistantAllowed}
-          onClear={() => {
-            setChatSession(null);
-            setResult(null);
-          }}
-        />
+      <div id="cursor-in-app-session" className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
+        <p className="text-sm font-semibold text-foreground">Cursor Agent panel</p>
+        <p className="text-xs text-muted-foreground">
+          Same floating panel as Estim8r and Buildr. It stays on every screen — drag the header, resize the corner,
+          then Discuss or Send to Cloud Agent. Use Cursor in the header or the launcher at the bottom-right.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => openCursorAgentPanel(chatSession ? { session: chatSession } : {})}
+        >
+          Open Cursor Agent panel
+        </Button>
       </div>
       <div className="space-y-2">
         <label className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Optional focus for this chat</label>

@@ -11,6 +11,7 @@ import {
   collectAgentScreenContext,
   formatAgentScreenContext,
 } from "@/lib/agentScreenContext";
+import { OPEN_CURSOR_AGENT_EVENT } from "@/lib/cursorAgentPanel";
 
 const STORAGE_KEY = "necalcul8r-cursor-agent-session-v1";
 const PANEL_KEY = "necalcul8r.cursor.agent.panel";
@@ -162,6 +163,19 @@ export default function CursorAgentChat({
       setOpen(true);
     }
   }, [initialSession]);
+
+  useEffect(() => {
+    const onOpen = (event) => {
+      const nextSession = event?.detail?.session;
+      if (nextSession?.agentId) {
+        setSession(nextSession);
+        saveStoredSession(nextSession);
+      }
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_CURSOR_AGENT_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_CURSOR_AGENT_EVENT, onOpen);
+  }, []);
 
   useEffect(() => {
     if (session?.agentId) saveStoredSession(session);

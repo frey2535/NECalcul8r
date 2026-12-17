@@ -1,3 +1,10 @@
+import {
+  applyNecalcul8rUpdate,
+  clearStaleAppErrors,
+  fetchRemoteBuildSha,
+  refreshCurrentFlowApp,
+} from "./appRefresh";
+
 const UPDATE_ATTEMPT_KEY = "necalcul8r_update_attempted_sha";
 const UPDATE_ATTEMPT_RETRY_MS = 60 * 1000;
 const UPDATE_IN_PROGRESS_KEY = "necalcul8r_update_in_progress";
@@ -30,7 +37,7 @@ export function registerServiceWorker() {
   }
   navigator.serviceWorker.addEventListener("message", (event) => {
     if (event.data?.type === "NECALCUL8R_SW_UPDATED") {
-      reloadFresh();
+      void refreshCurrentFlowApp({ waitMs: 0 });
     }
   });
   if (new URL(window.location.href).searchParams.has("t")) {
@@ -133,18 +140,6 @@ function readUpdateAttempt() {
   }
 }
 
-function rememberUpdateAttempt(targetSha) {
-  if (!targetSha) return;
-  try {
-    sessionStorage.setItem(UPDATE_ATTEMPT_KEY, JSON.stringify({
-      sha: targetSha,
-      attemptedAt: Date.now(),
-    }));
-  } catch {
-    /* sessionStorage can be unavailable in private mode */
-  }
-}
-
 function watchForBuildUpdates() {
   const currentSha = import.meta.env.VITE_APP_BUILD_SHA || window.__NECALCUL8R_BUILD_SHA__ || "";
   if (!currentSha || currentSha === "local") return;
@@ -170,24 +165,22 @@ function watchForBuildUpdates() {
       } else if (inProgress === "1") {
         sessionStorage.removeItem(UPDATE_IN_PROGRESS_KEY);
       }
-      const response = await fetch(`/build-version.json?t=${Date.now()}`, { cache: "no-store" });
-      if (!response.ok) return;
-      const next = await response.json();
-      if (!next?.sha || next.sha === currentSha || next.sha === promptedSha) return;
+      const remoteSha = await fetchRemoteBuildSha();
+      if (!remoteSha || remoteSha === currentSha || remoteSha === promptedSha) return;
       const attempted = readUpdateAttempt();
       if (
-        attempted?.sha === next.sha &&
+        attempted?.sha === remoteSha &&
         Date.now() - attempted.attemptedAt < UPDATE_ATTEMPT_RETRY_MS
       ) {
         return;
       }
-      promptedSha = next.sha;
+      promptedSha = remoteSha;
       dispatchUpdateAvailable({
         source: "build-version",
-        targetSha: next.sha,
+        targetSha: remoteSha,
         required: true,
         autoApplyAfterMs: autoApplyDelayMs(true),
-        applyUpdate: () => reloadFresh(next.sha),
+        applyUpdate: () => refreshCurrentFlowApp({ targetSha: remoteSha, waitMs: 0 }),
       });
     } catch {
       /* update checks should never interrupt app usage */
@@ -210,75 +203,24 @@ function dispatchUpdateAvailable(detail) {
   window.dispatchEvent(new CustomEvent("necalcul8r-update-available", { detail }));
 }
 
-async function applyServiceWorkerUpdate(registration) {
-  try {
-    sessionStorage.setItem(UPDATE_IN_PROGRESS_KEY, String(Date.now()));
-  } catch {
-    /* sessionStorage can be unavailable in private mode */
-  }
-  try {
-    registration.waiting?.postMessage({ type: "NECALCUL8R_SKIP_WAITING" });
-    await new Promise((resolve) => window.setTimeout(resolve, 250));
-  } catch {
-    /* skipWaiting is best-effort; the network reload below still fetches the newest app shell */
-  }
-  await reloadFresh();
+async function applyServiceWorkerUpdate(_registration) {
+  await refreshCurrentFlowApp({ waitMs: 0 });
 }
 
-export async function refreshApp(targetSha) {
-  clearAppErrorState();
-  const pendingUpdate = window.__necalcul8rPendingUpdate;
-  const nextTargetSha = targetSha || pendingUpdate?.targetSha;
-  if (typeof pendingUpdate?.applyUpdate === "function") {
-    try {
-      await pendingUpdate.applyUpdate();
-      return;
-    } catch {
-      /* fall back to the cache-clearing reload below */
-    }
-  }
-  await reloadFresh(nextTargetSha);
+export async function refreshApp(targetSha, options = {}) {
+  const pendingUpdate = typeof window !== "undefined" ? window.__necalcul8rPendingUpdate : null;
+  return refreshCurrentFlowApp({
+    targetSha: targetSha || pendingUpdate?.targetSha || "",
+    ...options,
+  });
 }
 
 export function clearAppErrorState() {
-  try {
-    sessionStorage.removeItem(UPDATE_ATTEMPT_KEY);
-    sessionStorage.removeItem(UPDATE_IN_PROGRESS_KEY);
-    sessionStorage.removeItem(STALE_ASSET_RELOADED_KEY);
-  } catch {
-    /* sessionStorage can be unavailable in private mode */
-  }
-  try {
-    window.dispatchEvent(new CustomEvent("necalcul8r-clear-errors"));
-  } catch {
-    /* event dispatch is best-effort before the reload */
-  }
+  clearStaleAppErrors();
 }
 
 async function reloadFresh(targetSha) {
-  try {
-    sessionStorage.setItem(UPDATE_IN_PROGRESS_KEY, String(Date.now()));
-  } catch {
-    /* sessionStorage can be unavailable in private mode */
-  }
-  rememberUpdateAttempt(targetSha);
-  try {
-    navigator.serviceWorker?.controller?.postMessage({ type: "NECALCUL8R_CLEAR_CACHES" });
-  } catch {
-    /* cache clearing is best-effort */
-  }
-  try {
-    if ("caches" in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((key) => caches.delete(key)));
-    }
-  } catch {
-    /* cache clearing is best-effort */
-  }
-  const nextUrl = new URL(window.location.href);
-  nextUrl.searchParams.set("t", String(Date.now()));
-  if (targetSha) nextUrl.searchParams.set("build", targetSha);
-  window.location.replace(nextUrl.toString());
+  await applyNecalcul8rUpdate(targetSha);
 }
 
 export function isStandaloneDisplay() {
