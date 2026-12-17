@@ -34,7 +34,7 @@
     "verify:pricing-tiers": "node scripts/verify-pricing-tiers.mjs",
     "verify:edge-function-cors": "node scripts/verify-edge-function-cors.mjs",
     "verify:apple-subscription-disclosure": "node scripts/verify-apple-subscription-disclosure.mjs",
-    "verify:app-refresh": "node scripts/verify-app-refresh.mjs",
+    "verify:app-refresh": "node scripts/verify-app-refresh.mjs && node scripts/verify-auth-recovery.mjs",
     "verify:cursor-agent-match": "node scripts/verify-cursor-agent-match.mjs && node scripts/verify-refresh-panel-render.mjs",
     "verify:header-layout": "node scripts/verify-header-layout.mjs",
     "audit:calculator-verification": "node scripts/audit-calculator-verification.mjs",
