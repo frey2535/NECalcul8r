@@ -1,6 +1,7 @@
 import { invokeEdgeFunction } from "./edgeFunctionClient";
 import { daysFromNow, httpError, todayISODate } from "./localDb";
 import { requireSupabase } from "./supabaseClient";
+import { isSignedOutError, signedOutError, sessionRecoveryError, withAuthTimeout } from "../lib/authRecovery";
 
 function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
@@ -266,22 +267,37 @@ async function completeRegistrationProfile(client, { organizationName, inviteCod
   throw error;
 }
 
+async function verifiedProfile(authUser) {
+  try {
+    return await withAuthTimeout(() => profileFor(authUser));
+  } catch (error) {
+    // The credentials/session were verified. A database or entitlement failure must not
+    // masquerade as bad credentials, and must never grant access on incomplete data.
+    throw sessionRecoveryError(error, "Signed in, but account details could not load. Retry connection.");
+  }
+}
+
 export const supabaseAuth = {
   async me() {
     const client = requireSupabase();
     const { data, error } = await client.auth.getUser();
-    if (error || !data?.user) throw httpError("Authentication required", 401);
-    return profileFor(data.user);
+    if (error) {
+      if (isSignedOutError(error)) throw signedOutError();
+      throw sessionRecoveryError(error);
+    }
+    if (!data?.user) throw signedOutError();
+    return verifiedProfile(data.user);
   },
 
   async loginViaEmailPassword(email, password) {
     const client = requireSupabase();
-    const { data, error } = await client.auth.signInWithPassword({
+    const { data, error } = await withAuthTimeout(() => client.auth.signInWithPassword({
       email: normalizeEmail(email),
       password,
-    });
+    }));
     if (error) throw error;
-    return profileFor(data.user);
+    if (!data?.user || !data?.session) throw signedOutError();
+    return verifiedProfile(data.user);
   },
 
   async register({ email, password, organizationName, inviteCode }) {

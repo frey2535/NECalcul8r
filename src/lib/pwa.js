@@ -35,10 +35,11 @@ export function registerServiceWorker() {
     watchForBuildUpdates();
     return;
   }
+  const checkBuild = watchForBuildUpdates();
+  // Legacy workers may notify on every activation. Only a different deployed
+  // build can trigger another automatic refresh, never the activation itself.
   navigator.serviceWorker.addEventListener("message", (event) => {
-    if (event.data?.type === "NECALCUL8R_SW_UPDATED") {
-      void refreshCurrentFlowApp({ waitMs: 0 });
-    }
+    if (event.data?.type === "NECALCUL8R_SW_UPDATED") void checkBuild();
   });
   if (new URL(window.location.href).searchParams.has("t")) {
     window.setTimeout(() => {
@@ -50,15 +51,7 @@ export function registerServiceWorker() {
     // Bust GitHub Pages HTTP caching of sw.js (max-age=600) on every deploy.
     const swUrl = `/sw.js?v=${encodeURIComponent(import.meta.env.VITE_APP_BUILD_SHA || "dev")}`;
     navigator.serviceWorker.register(swUrl).then((registration) => {
-      const promptUpdate = () => {
-        if (!registration.waiting || !navigator.serviceWorker.controller) return;
-        dispatchUpdateAvailable({
-          source: "service-worker",
-          required: true,
-          autoApplyAfterMs: autoApplyDelayMs(true),
-          applyUpdate: () => applyServiceWorkerUpdate(registration),
-        });
-      };
+      const promptUpdate = () => { void checkBuild(); };
 
       promptUpdate();
       registration.update().catch(() => undefined);
@@ -81,8 +74,6 @@ export function registerServiceWorker() {
       /* install prompt still works without a worker in some browsers */
     });
   });
-
-  watchForBuildUpdates();
 }
 
 function clearStaleUpdateLock() {
@@ -142,7 +133,7 @@ function readUpdateAttempt() {
 
 function watchForBuildUpdates() {
   const currentSha = import.meta.env.VITE_APP_BUILD_SHA || window.__NECALCUL8R_BUILD_SHA__ || "";
-  if (!currentSha || currentSha === "local") return;
+  if (!currentSha || currentSha === "local") return async () => {};
 
   const attemptedAtBoot = readUpdateAttempt();
   if (attemptedAtBoot?.sha === currentSha) {
@@ -196,15 +187,12 @@ function watchForBuildUpdates() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") check();
   });
+  return check;
 }
 
 function dispatchUpdateAvailable(detail) {
   window.__necalcul8rPendingUpdate = detail;
   window.dispatchEvent(new CustomEvent("necalcul8r-update-available", { detail }));
-}
-
-async function applyServiceWorkerUpdate(_registration) {
-  await refreshCurrentFlowApp({ waitMs: 0 });
 }
 
 export async function refreshApp(targetSha, options = {}) {

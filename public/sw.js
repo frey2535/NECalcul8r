@@ -1,4 +1,4 @@
-const CACHE = "necalcul8r-shell-v10";
+const CACHE = "necalcul8r-shell-v11";
 const SHELL_ASSETS = ["/logo.png", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {
@@ -12,20 +12,10 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)));
+    await Promise.all(keys.filter((key) => key.startsWith("necalcul8r-shell-") && key !== CACHE).map((key) => caches.delete(key)));
+    // Claim clients without navigating them. Reinstalling a worker after Refresh
+    // must not cause another app refresh or interrupt an in-progress login.
     await self.clients.claim();
-    const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    await Promise.all(clients.map((client) => {
-      const url = new URL(client.url);
-      if (url.searchParams.get("sw") === CACHE) {
-        return client.postMessage({ type: "NECALCUL8R_SW_UPDATED", cache: CACHE });
-      }
-      url.searchParams.set("t", String(Date.now()));
-      url.searchParams.set("sw", CACHE);
-      return client.navigate(url.toString()).catch(() =>
-        client.postMessage({ type: "NECALCUL8R_SW_UPDATED", cache: CACHE })
-      );
-    }));
   })());
 });
 
