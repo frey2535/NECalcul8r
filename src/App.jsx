@@ -17,6 +17,10 @@ import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 import { lazyRetry } from '@/lib/lazyRetry';
 
 import AppLayout from '@/components/layout/AppLayout';
+
+const HeaderLayoutPreview = import.meta.env.DEV
+  ? lazy(() => import("@/dev/HeaderLayoutPreview"))
+  : null;
 import ProtectedRoute from '@/components/ProtectedRoute';
 import AdminRoute from '@/components/AdminRoute';
 import { useTrialStatus } from '@/hooks/useTrialStatus';
@@ -178,6 +182,14 @@ const AuthenticatedApp = () => {
   const location = useLocation();
   const trialStatus = useTrialStatus(user);
   useStripeCheckoutReturnSync(isAuthenticated, checkAppState);
+
+  if (import.meta.env.DEV && HeaderLayoutPreview && new URLSearchParams(location.search).has("headerPreview")) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <HeaderLayoutPreview />
+      </Suspense>
+    );
+  }
 
   if (isLoadingPublicSettings || isLoadingAuth) {
     return <StartupLoadingScreen />;
