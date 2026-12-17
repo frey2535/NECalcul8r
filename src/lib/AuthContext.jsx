@@ -1,16 +1,9 @@
-import React, { createContext, useState, useContext, useEffect } from "react";
+import React, { createContext, useState, useContext, useEffect, useRef, useCallback } from "react";
 import { base44 } from "@/api/base44Client";
 
-export const AuthContext = createContext();
-const AUTH_STARTUP_TIMEOUT_MS = 10000;
+import { createSessionChecks, isSignedOutError } from "./authRecovery";
 
-function withTimeout(promise, ms, message) {
-  let timeoutId;
-  const timeout = new Promise((_, reject) => {
-    timeoutId = window.setTimeout(() => reject(new Error(message)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => window.clearTimeout(timeoutId));
-}
+export const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
@@ -23,33 +16,50 @@ export const AuthProvider = ({ children }) => {
     public_settings: { auth_required: true },
   });
 
-  useEffect(() => {
-    checkAppState();
+  const checks = useRef(null);
+  const acceptLogin = useCallback((currentUser) => {
+    checks.current?.invalidate();
+    setUser(currentUser);
+    setIsAuthenticated(Boolean(currentUser));
+    setAuthError(null);
+    setIsLoadingAuth(false);
+    setIsLoadingPublicSettings(false);
   }, []);
 
-  const checkAppState = async () => {
-    setAuthError(null);
+  if (!checks.current) {
+    checks.current = createSessionChecks({
+      readUser: () => base44.auth.me(),
+      onSuccess: (currentUser) => {
+        setUser(currentUser);
+        setIsAuthenticated(Boolean(currentUser));
+        setAuthError(null);
+      },
+      onFailure: (error) => {
+        setUser(null);
+        setIsAuthenticated(false);
+        // Only a definitive ended/missing session should redirect to sign-in.
+        setAuthError(isSignedOutError(error) ? null : error);
+      },
+      onSettled: () => setIsLoadingAuth(false),
+    });
+  }
+
+  const checkAppState = useCallback(() => {
     setIsLoadingPublicSettings(false);
-    try {
-      const currentUser = await withTimeout(
-        base44.auth.me(),
-        AUTH_STARTUP_TIMEOUT_MS,
-        "Authentication took too long. Refresh the app to load the newest version."
-      );
-      setUser(currentUser);
-      setIsAuthenticated(true);
-    } catch (error) {
-      setAuthError(error);
-      setUser(null);
-      setIsAuthenticated(false);
-    } finally {
-      setIsLoadingAuth(false);
-    }
-  };
+    return checks.current.check();
+  }, []);
+
+  useEffect(() => {
+    void checkAppState();
+    return () => checks.current.invalidate();
+  }, [checkAppState]);
 
   const logout = (shouldRedirect = true) => {
+    checks.current.invalidate();
+    setAuthError(null);
     setUser(null);
     setIsAuthenticated(false);
+    setIsLoadingAuth(false);
     if (shouldRedirect) {
       base44.auth.logout("/landing");
     } else {
@@ -64,7 +74,7 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const refreshOnResume = () => {
       if (document.visibilityState && document.visibilityState !== "visible") return;
-      checkAppState();
+      void checkAppState();
     };
     window.addEventListener("focus", refreshOnResume);
     document.addEventListener("visibilitychange", refreshOnResume);
@@ -72,7 +82,7 @@ export const AuthProvider = ({ children }) => {
       window.removeEventListener("focus", refreshOnResume);
       document.removeEventListener("visibilitychange", refreshOnResume);
     };
-  }, []);
+  }, [checkAppState]);
 
   return (
     <AuthContext.Provider
@@ -86,6 +96,7 @@ export const AuthProvider = ({ children }) => {
         logout,
         navigateToLogin,
         checkAppState,
+        acceptLogin,
       }}
     >
       {children}
