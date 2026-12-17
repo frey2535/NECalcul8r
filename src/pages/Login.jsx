@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
 import { isProductionAuthMisconfigured } from "@/api/supabaseClient";
 import { Button } from "@/components/ui/button";
@@ -7,8 +7,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LogIn, Mail, Lock, Loader2 } from "lucide-react";
 import AuthLayout from "@/components/AuthLayout";
+import { useAuth } from "@/lib/AuthContext";
 
 export default function Login() {
+  const navigate = useNavigate();
+  const { acceptLogin, checkAppState, authError } = useAuth();
+  const [canRetrySession, setCanRetrySession] = useState(false);
   const authConfigMessage = "Production authentication is not configured on this app build. Update the app so Supabase auth is enabled; device-local login is disabled for hosted builds.";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -19,12 +23,27 @@ export default function Login() {
     e.preventDefault();
     setError("");
     setLoading(true);
+    setCanRetrySession(false);
     try {
       if (isProductionAuthMisconfigured) throw new Error(authConfigMessage);
-      await base44.auth.loginViaEmailPassword(email, password);
-      window.location.href = "/";
+      const currentUser = await base44.auth.loginViaEmailPassword(email, password);
+      acceptLogin(currentUser);
+      navigate("/", { replace: true });
     } catch (err) {
-      setError(err.message || "Invalid email or password");
+      setCanRetrySession(err.type === "session_recovery");
+      setError(err.message || "Unable to sign in. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const retrySession = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const currentUser = await checkAppState();
+      if (currentUser) navigate("/", { replace: true });
+      else setError("Unable to restore the session. Retry connection or sign in again.");
     } finally {
       setLoading(false);
     }
@@ -44,10 +63,16 @@ export default function Login() {
         </>
       }
     >
-      {(isProductionAuthMisconfigured || error) && (
+      {(isProductionAuthMisconfigured || error || authError) && (
         <div className="mb-4 p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
-          {error || authConfigMessage}
+          {error || (isProductionAuthMisconfigured ? authConfigMessage : "Unable to verify your existing session. Retry connection or sign in.")}
         </div>
+      )}
+
+      {!isProductionAuthMisconfigured && (canRetrySession || authError) && (
+        <Button type="button" variant="outline" className="w-full mb-4" disabled={loading} onClick={retrySession}>
+          Retry connection
+        </Button>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
