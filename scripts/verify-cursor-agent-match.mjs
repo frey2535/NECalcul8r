@@ -39,7 +39,7 @@ assert(refreshLib.includes("build-version.json"), "refresh fetches the live SHA"
 assert(refreshLib.includes("searchParams.set(\"build\""), "reload URL carries the live SHA");
 
 assert(sw.includes("SKIP_WAITING"), "service worker accepts SKIP_WAITING like sister apps");
-assert(sw.includes("necalcul8r-shell-v10"), "service worker cache was bumped so the new skip-waiting handler installs");
+assert(/necalcul8r-shell-v(?:1[1-9]|[2-9][0-9])/.test(sw), "service worker cache is at least v11, with the activation-loop fix");
 
 assert(panel.includes("data-sister-cursor-agent"), "shared panel chrome is present");
 assert(/\bNew\b/.test(panel), "shared panel keeps the orange New control");
