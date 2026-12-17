@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
+import { refreshApp } from "@/lib/pwa";
 
 export default function UpdateAvailablePrompt() {
   const [update, setUpdate] = useState(null);
@@ -35,18 +36,8 @@ export default function UpdateAvailablePrompt() {
       /* sessionStorage can be unavailable in private mode */
     }
     try {
-      navigator.serviceWorker?.controller?.postMessage({ type: "NECALCUL8R_CLEAR_CACHES" });
-      if ("caches" in window) {
-        caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key)))).catch(() => undefined);
-      }
-    } catch {
-      /* cache clearing is best-effort; the fallback reload below still proceeds */
-    }
-    try {
-      if (typeof update.applyUpdate === "function") {
-        await update.applyUpdate();
-        return;
-      }
+      await refreshApp(update?.targetSha, { waitMs: 0 });
+      return;
     } catch {
       /* fall through to the hard reload below */
     }

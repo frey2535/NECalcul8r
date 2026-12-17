@@ -1,12 +1,13 @@
 import React, { useState, useRef, useCallback, useEffect } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { Calculator, BookOpen, UserCircle, Users, Calendar, ShieldCheck, FileCheck, Sun, Moon, FolderOpen, Flag, Lock, RefreshCw, SlidersHorizontal, Bot, DollarSign, Smartphone, X } from "lucide-react";
+import { Calculator, BookOpen, UserCircle, Users, Calendar, ShieldCheck, FileCheck, Sun, Moon, FolderOpen, Flag, Lock, SlidersHorizontal, Bot, DollarSign, Smartphone, X } from "lucide-react";
 import TrialBanner from "@/components/TrialBanner";
 import { useAuth } from "@/lib/AuthContext";
 import { base44 } from "@/api/base44Client";
 import { cn } from "@/lib/utils";
 import AppLogo from "@/components/branding/AppLogo";
-import { refreshApp } from "@/lib/pwa";
+import AppRefreshButton from "@/components/AppRefreshButton";
+import CursorAgentChat from "@/components/admin/CursorAgentChat";
 import { countUnreadPlatformNotifications } from "@/api/platformNotifications";
 import {
   Drawer,
@@ -29,6 +30,7 @@ import { useTheme } from "@/context/ThemeContext";
 import { getResolvedEntitlement, canUseNecAccuracyAssistant } from "@/lib/pricing";
 import { isGooglePlayBillingPluginMissing, openPlayStoreListing } from "@/lib/googlePlayBilling";
 import { OPEN_ASSISTANT_EVENT } from "@/lib/assistantPanel";
+import { openCursorAgentPanel } from "@/lib/cursorAgentPanel";
 import { useIsMobile } from "@/hooks/use-mobile";
 
 // Each tab remembers its last visited path independently
@@ -53,7 +55,6 @@ export default function AppLayout({ trialStatus }) {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [openReportCount, setOpenReportCount] = useState(0);
   const [unreadScanCount, setUnreadScanCount] = useState(0);
-  const [refreshingApp, setRefreshingApp] = useState(false);
   // Store saved scroll positions per tab key
   const scrollPositions = useRef({ calculators: 0, tables: 0, projects: 0 });
 
@@ -88,15 +89,19 @@ export default function AppLayout({ trialStatus }) {
 
   const isTabActive = (tab) => getActiveTabKey() === tab.key;
 
-  const handleRefreshApp = async () => {
-    if (refreshingApp) return;
-    setRefreshingApp(true);
-    try {
-      await refreshApp(window.__necalcul8rPendingUpdate?.targetSha);
-    } catch {
-      setRefreshingApp(false);
+  const openCursorAgent = useCallback(() => {
+    setProfileOpen(false);
+    setAssistantOpen(false);
+    openCursorAgentPanel();
+  }, []);
+
+  const onCursorHeaderClick = useCallback(() => {
+    if (isPlatformAdmin) {
+      openCursorAgent();
+      return;
     }
-  };
+    toggleAssistant();
+  }, [isPlatformAdmin, openCursorAgent, toggleAssistant]);
 
   const refreshOpenReportCount = useCallback(async () => {
     if (!isPlatformAdmin) {
@@ -223,13 +228,18 @@ export default function AppLayout({ trialStatus }) {
                 })}
               </nav>
 
-              {/* Accuracy assistant — opens as a side panel so current screen stays visible */}
+              {/* Accuracy assistant / Cursor agent — admins get the sister-app floating panel */}
               {(canUseAssistant || isPlatformAdmin) && (
                 <button
                   type="button"
-                  onClick={toggleAssistant}
-                  aria-pressed={assistantOpen}
-                  aria-label={assistantOpen ? "Close assistant panel" : "Open assistant panel"}
+                  data-testid={isPlatformAdmin ? "owner-cursor-chat-header" : undefined}
+                  onClick={onCursorHeaderClick}
+                  aria-pressed={isPlatformAdmin ? undefined : assistantOpen}
+                  aria-label={
+                    isPlatformAdmin
+                      ? "Open Cursor agent panel"
+                      : (assistantOpen ? "Close assistant panel" : "Open assistant panel")
+                  }
                 >
                   <div className={cn(
                     "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all",
@@ -345,17 +355,7 @@ export default function AppLayout({ trialStatus }) {
                 </select>
               </div>
 
-              {/* Refresh / install updates */}
-              <button
-                type="button"
-                onClick={handleRefreshApp}
-                disabled={refreshingApp}
-                className="ml-1 w-8 h-8 rounded-full bg-muted hover:bg-muted/80 active:bg-muted/60 disabled:opacity-60 flex items-center justify-center transition-colors"
-                aria-label="Refresh app and install updates"
-                title="Refresh app, clear errors, and install pending updates"
-              >
-                <RefreshCw className={cn("w-4 h-4 text-foreground", refreshingApp && "animate-spin")} />
-              </button>
+              <AppRefreshButton className="ml-1 h-8 min-h-8 bg-transparent px-2 text-xs text-foreground shadow-none hover:bg-muted dark:bg-transparent dark:hover:bg-muted" />
 
               {/* Theme toggle */}
               <button
@@ -515,6 +515,10 @@ export default function AppLayout({ trialStatus }) {
       </Drawer>
 
       {/* Mobile assistant sheet — keeps the current route mounted underneath */}
+      {isPlatformAdmin ? (
+        <CursorAgentChat discussAllowed={canUseAssistant || isPlatformAdmin} />
+      ) : null}
+
       {isMobile && (
         <Sheet open={assistantOpen} onOpenChange={setAssistantOpen}>
           <SheetContent
