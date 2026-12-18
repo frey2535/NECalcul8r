@@ -6,27 +6,6 @@ import { getInstallPlatform, isStandaloneDisplay } from "@/lib/pwa";
 import AppLogo from "@/components/branding/AppLogo";
 import { trackPwaEvent } from "@/lib/pwaAnalytics";
 
-const DISMISS_KEY = "necalcul8r_install_dismissed_at";
-const DISMISS_MS = 7 * 24 * 60 * 60 * 1000;
-
-function wasDismissedRecently() {
-  try {
-    const raw = window.localStorage.getItem(DISMISS_KEY);
-    if (!raw) return false;
-    return Date.now() - Number(raw) < DISMISS_MS;
-  } catch {
-    return false;
-  }
-}
-
-function dismiss() {
-  try {
-    window.localStorage.setItem(DISMISS_KEY, String(Date.now()));
-  } catch {
-    /* ignore quota */
-  }
-}
-
 function isNativeApp() {
   return Boolean(Capacitor.isNativePlatform?.());
 }
@@ -45,35 +24,26 @@ export default function InstallAppPrompt() {
     const onPrompt = (event) => {
       event.preventDefault();
       setDeferred(event);
-      // Desktop Chrome fires beforeinstallprompt on first paint and a modal
-      // covering the landing page looks like the site is broken. Keep the
-      // event for Profile → Install; auto-open only on phones.
-      const { isMobile } = getInstallPlatform();
-      if (isMobile && !wasDismissedRecently()) {
+      // Never auto-open. A full-screen overlay on first paint (desktop or
+      // phone) covers the landing page and looks like the site is broken.
+      // Profile → Install fires necalcul8r-show-install.
+    };
+    const onForceShow = () => {
+      if (!isNativeApp()) {
         setOpen(true);
         void trackPwaEvent("install_prompt_shown");
       }
     };
-    const onForceShow = () => {
-      if (!isNativeApp()) setOpen(true);
-    };
     window.addEventListener("beforeinstallprompt", onPrompt);
     window.addEventListener("necalcul8r-show-install", onForceShow);
-
-    const timer = window.setTimeout(() => {
-      const { isMobile } = getInstallPlatform();
-      if (isMobile && !isStandaloneDisplay() && !isNativeApp() && !wasDismissedRecently()) setOpen(true);
-    }, 900);
 
     return () => {
       window.removeEventListener("beforeinstallprompt", onPrompt);
       window.removeEventListener("necalcul8r-show-install", onForceShow);
-      window.clearTimeout(timer);
     };
   }, []);
 
   const close = useCallback(() => {
-    dismiss();
     setOpen(false);
   }, []);
 

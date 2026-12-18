@@ -46,7 +46,9 @@ assert(index.includes('window.location.protocol === "http:"'), "boot script upgr
 assert(index.includes("reg.unregister()"), "stale-shell recovery unregisters service workers before reload");
 
 const install = fs.readFileSync(path.join(rootDir, "src/components/InstallAppPrompt.jsx"), "utf8");
-assert(install.includes("isMobile && !wasDismissedRecently()"), "install modal must not auto-open on desktop Chrome");
+assert(install.includes("Never auto-open"), "install modal must not auto-open on landing (desktop or phone)");
+assert(!install.includes("isMobile && !wasDismissedRecently()"), "install modal must not auto-open on mobile either");
+assert(install.includes("necalcul8r-show-install"), "Profile → Install still opens the install dialog");
 
 const register = fs.readFileSync(path.join(rootDir, "src/pages/Register.jsx"), "utf8");
 assert(register.includes("acceptLogin(result.user)"), "register updates auth state without a full reload");
