@@ -211,6 +211,7 @@ language sql
 stable
 security definer
 set search_path = public
+set row_security = off
 as $$
   select * from public.profiles where id = auth.uid();
 $$;
@@ -221,6 +222,7 @@ language sql
 stable
 security definer
 set search_path = public
+set row_security = off
 as $$
   select coalesce((select is_platform_admin from public.profiles where id = auth.uid()), false);
 $$;
@@ -231,6 +233,7 @@ language sql
 stable
 security definer
 set search_path = public
+set row_security = off
 as $$
   select org_id from public.profiles where id = auth.uid();
 $$;
@@ -241,6 +244,7 @@ language sql
 stable
 security definer
 set search_path = public
+set row_security = off
 as $$
   select org_role from public.profiles where id = auth.uid();
 $$;
@@ -251,6 +255,7 @@ language sql
 stable
 security definer
 set search_path = public
+set row_security = off
 as $$
   select role from public.profiles where id = auth.uid();
 $$;
@@ -261,8 +266,54 @@ language sql
 stable
 security definer
 set search_path = public
+set row_security = off
 as $$
   select public.current_is_platform_admin() or coalesce(public.current_profile_role(), '') = 'admin';
+$$;
+
+create or replace function public.session_profile()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+set row_security = off
+as $$
+declare
+  profile_row public.profiles;
+  org_row public.organizations;
+  entitlement_rows jsonb;
+begin
+  if auth.uid() is null then
+    return null;
+  end if;
+
+  select * into profile_row
+  from public.profiles
+  where id = auth.uid();
+
+  if profile_row.id is null then
+    return jsonb_build_object('profile', null, 'org', null, 'entitlements', '[]'::jsonb);
+  end if;
+
+  if profile_row.org_id is not null then
+    select * into org_row
+    from public.organizations
+    where id = profile_row.org_id;
+  end if;
+
+  select coalesce(jsonb_agg(to_jsonb(e) order by e.created_at desc), '[]'::jsonb)
+    into entitlement_rows
+  from public.entitlements e
+  where e.profile_id = profile_row.id
+     or (profile_row.org_id is not null and e.org_id = profile_row.org_id);
+
+  return jsonb_build_object(
+    'profile', to_jsonb(profile_row),
+    'org', to_jsonb(org_row),
+    'entitlements', entitlement_rows
+  );
+end;
 $$;
 
 create or replace function public.organization_by_invite(code text)
@@ -293,6 +344,7 @@ returns public.profiles
 language plpgsql
 security definer
 set search_path = public
+set row_security = off
 as $$
 declare
   auth_user auth.users;
@@ -815,11 +867,13 @@ grant select on public.apple_app_store_purchases to authenticated;
 grant select on public.access_grants to authenticated;
 grant select, insert, update, delete on public.app_records to authenticated;
 
-grant execute on function public.current_is_platform_admin() to authenticated;
-grant execute on function public.current_profile_org_id() to authenticated;
-grant execute on function public.current_profile_org_role() to authenticated;
+grant execute on function public.current_profile() to anon, authenticated;
+grant execute on function public.current_is_platform_admin() to anon, authenticated;
+grant execute on function public.current_profile_org_id() to anon, authenticated;
+grant execute on function public.current_profile_org_role() to anon, authenticated;
 grant execute on function public.current_profile_role() to authenticated;
 grant execute on function public.current_can_manage_codebook() to authenticated;
+grant execute on function public.session_profile() to authenticated;
 grant execute on function public.organization_by_invite(text) to authenticated;
 grant execute on function public.complete_registration_profile(text, text) to authenticated;
 grant execute on function public.grant_profile_access(uuid, jsonb, text) to authenticated;

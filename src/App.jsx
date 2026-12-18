@@ -105,6 +105,22 @@ function StartupLoadingScreen() {
   );
 }
 
+const PUBLIC_APP_PATHS = new Set([
+  "/landing",
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/privacy",
+  "/terms",
+  "/eula",
+  "/from-buildr",
+]);
+
+export function isPublicAppPath(pathname) {
+  return PUBLIC_APP_PATHS.has(pathname);
+}
+
 function useStripeCheckoutReturnSync(isAuthenticated, checkAppState) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -191,7 +207,7 @@ const AuthenticatedApp = () => {
     );
   }
 
-  if (isLoadingPublicSettings || isLoadingAuth) {
+  if (!isPublicAppPath(location.pathname) && (isLoadingPublicSettings || isLoadingAuth)) {
     return <StartupLoadingScreen />;
   }
 

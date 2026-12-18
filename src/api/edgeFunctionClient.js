@@ -29,7 +29,7 @@ async function parseFunctionBody(response) {
   }
 }
 
-export async function invokeEdgeFunction(functionName, payload = {}) {
+export async function invokeEdgeFunction(functionName, payload = {}, { signal } = {}) {
   const client = requireSupabase();
   const { data: sessionData } = await client.auth.getSession();
   const headers = assertBrowserEdgeFunctionHeaders(buildBrowserEdgeFunctionHeaders({
@@ -44,8 +44,10 @@ export async function invokeEdgeFunction(functionName, payload = {}) {
       method: "POST",
       headers,
       body: JSON.stringify(payload ?? {}),
+      signal,
     });
-  } catch {
+  } catch (error) {
+    if (signal?.aborted || error?.name === "AbortError") throw error;
     throw new Error(networkMessage(functionName));
   }
 
