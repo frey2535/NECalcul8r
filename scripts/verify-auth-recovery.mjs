@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { createSessionChecks, isSignedOutError, isRetryableAuthError, signedOutError, sessionRecoveryError } from "../src/lib/authRecovery.js";
+import { createSessionChecks, isSignedOutError, isRetryableAuthError, signedOutError, sessionRecoveryError, withAuthTimeout } from "../src/lib/authRecovery.js";
 
 // Real SDK errors and app profile errors must be distinguished.
 assert.equal(isSignedOutError(signedOutError()), true);
@@ -14,14 +14,28 @@ assert.equal(isSignedOutError({ code: "bad_jwt", status: 403 }), true);
 assert.equal(isSignedOutError({ name: "AuthApiError", status: 401 }), true);
 assert.equal(isRetryableAuthError({ name: "AuthRetryableFetchError", status: 0 }), true);
 assert.equal(isRetryableAuthError({ name: "AbortError", message: "signal is aborted" }), true);
-assert.equal(isRetryableAuthError(sessionRecoveryError({ name: "AbortError" })), true);
+assert.equal(isRetryableAuthError(sessionRecoveryError({ name: "AbortError" })), false, "timed-out session recovery must not be retried");
 assert.equal(isRetryableAuthError(signedOutError()), false);
 assert.equal(isRetryableAuthError({ status: 503, message: "service unavailable" }), false);
 
 const unconfigured = readFileSync(new URL("../src/api/base44Client.js", import.meta.url), "utf8");
 assert.match(unconfigured, /me: async \(\) => \{ throw signedOutError\(\); \}/);
-assert.match(readFileSync(new URL("../src/api/supabaseAuth.js", import.meta.url), "utf8"), /client\.auth\.getSession\(\)/);
+const supabaseAuth = readFileSync(new URL("../src/api/supabaseAuth.js", import.meta.url), "utf8");
+assert.match(supabaseAuth, /client\.auth\.getSession\(\)/);
+assert.match(supabaseAuth, /get-session-profile/);
+assert.match(supabaseAuth, /session_profile/);
+assert.match(supabaseAuth, /abortSignal/);
 assert.match(readFileSync(new URL("../src/main.jsx", import.meta.url), "utf8"), /protocol === "http:"/);
+assert.match(readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8"), /isPublicAppPath\(location\.pathname\)/);
+assert.match(readFileSync(new URL("../src/lib/authRecovery.js", import.meta.url), "utf8"), /controller\?\.abort\(\)/);
+assert.match(
+  readFileSync(new URL("../supabase/migrations/20261218163000_fix_session_profile_rls.sql", import.meta.url), "utf8"),
+  /set row_security = off/,
+);
+assert.match(
+  readFileSync(new URL("../supabase/functions/get-session-profile/index.ts", import.meta.url), "utf8"),
+  /requireUser/,
+);
 
 let resolve, reject, calls = 0;
 const events = [];
@@ -140,4 +154,15 @@ assert.match(login, /acceptLogin\(currentUser\)/);
 assert.match(login, /navigate\("\/", \{ replace: true \}\)/);
 assert(!login.includes("window.location.href"), "successful login must not reload the application");
 assert.match(read("../src/components/ProtectedRoute.jsx"), /Retry connection/);
+
+let aborted = false;
+const aborting = withAuthTimeout((signal) => new Promise((_, reject) => {
+  signal.addEventListener("abort", () => {
+    aborted = true;
+    reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+  });
+}), 15);
+assert.equal((await aborting.catch((error) => error)).type, "session_recovery");
+assert.equal(aborted, true, "timeout must abort in-flight profile fetches");
+
 console.log("auth recovery and service worker activation regression checks passed");

@@ -25,7 +25,7 @@ export function isSignedOutError(error) {
 }
 
 export function isRetryableAuthError(error) {
-  if (!error || error.type === "signed_out" || isSignedOutError(error)) return false;
+  if (!error || error.type === "signed_out" || error.type === "session_recovery" || isSignedOutError(error)) return false;
   const names = [error.name, error.cause?.name].filter(Boolean);
   const message = [error.message, error.cause?.message].filter(Boolean).join(" ");
   return names.includes("AuthRetryableFetchError")
@@ -41,12 +41,25 @@ export function sessionRecoveryError(cause, message = "Unable to verify your ses
   return Object.assign(new Error(message, { cause }), { type: "session_recovery" });
 }
 
-export function withAuthTimeout(work, ms = 20000) {
+export function withAuthTimeout(work, ms = 12000) {
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
   let timer;
+  let timedOut = false;
   return Promise.race([
-    Promise.resolve().then(work),
+    Promise.resolve()
+      .then(() => work(controller?.signal))
+      .catch((error) => {
+        if (timedOut || (error?.name === "AbortError" && controller?.signal?.aborted)) {
+          throw sessionRecoveryError(error, "Session verification took too long. Retry connection.");
+        }
+        throw error;
+      }),
     new Promise((_, reject) => {
-      timer = setTimeout(() => reject(sessionRecoveryError(undefined, "Session verification took too long. Retry connection.")), ms);
+      timer = setTimeout(() => {
+        timedOut = true;
+        try { controller?.abort(); } catch { /* ignore */ }
+        reject(sessionRecoveryError(undefined, "Session verification took too long. Retry connection."));
+      }, ms);
     }),
   ]).finally(() => clearTimeout(timer));
 }

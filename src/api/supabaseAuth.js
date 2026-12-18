@@ -127,80 +127,127 @@ async function createOrganization(client, organizationName) {
   return data;
 }
 
-async function profileFor(authUser) {
-  const client = requireSupabase();
-  const { data: profile, error } = await client
-    .from("profiles")
-    .select("*")
-    .eq("id", authUser.id)
-    .maybeSingle();
-  if (error) throw error;
+function abortedError(signal) {
+  return Boolean(signal?.aborted);
+}
 
-  if (!profile) {
-    const metadata = authUser.user_metadata || {};
-    const createdByRpc = await completeRegistrationProfile(client, {
-      organizationName: metadata.organization_name,
-      inviteCode: metadata.invite_code,
-    });
-    if (createdByRpc) {
-      let createdOrg = null;
-      if (createdByRpc.org_id) {
-        const { data: orgData, error: orgError } = await client
-          .from("organizations")
-          .select("*")
-          .eq("id", createdByRpc.org_id)
-          .maybeSingle();
-        if (orgError) throw orgError;
-        createdOrg = orgData;
-      }
-      return mapProfile(createdByRpc, createdOrg);
-    }
+function isMissingSchema(error) {
+  return error?.code === "PGRST202" || /could not find the function|schema cache/i.test(error?.message || "");
+}
 
-    const profilePayload = await buildProfilePayload(client, authUser, {
-      organizationName: metadata.organization_name,
-      inviteCode: metadata.invite_code,
-    });
-    const { data: created, error: createError } = await client
-      .from("profiles")
-      .insert(profilePayload)
-      .select("*")
-      .single();
-    if (createError) throw createError;
+function mappedSessionProfile(payload) {
+  if (!payload || payload.profile == null) return null;
+  return mapProfile(applyEntitlement(payload.profile, payload.entitlements || []), payload.org);
+}
 
-    let createdOrg = null;
-    if (created.org_id) {
-      const { data: orgData, error: orgError } = await client
-        .from("organizations")
-        .select("*")
-        .eq("id", created.org_id)
-        .maybeSingle();
-      if (orgError) throw orgError;
-      createdOrg = orgData;
-    }
-    return mapProfile(created, createdOrg);
+async function sessionProfileFromEdge(signal) {
+  try {
+    const payload = await invokeEdgeFunction("get-session-profile", {}, { signal });
+    return { found: true, profile: mappedSessionProfile(payload) };
+  } catch (error) {
+    if (abortedError(signal) || error?.name === "AbortError") throw error;
+    if (/not deployed/i.test(error?.message || "")) return { found: false };
+    return { found: false };
   }
+}
+
+async function sessionProfileFromRpc(client, signal) {
+  const { data, error } = await withSignal(client.rpc("session_profile"), signal);
+  if (error) {
+    if (isMissingSchema(error)) return { found: false };
+    throw error;
+  }
+  return { found: true, profile: mappedSessionProfile(data) };
+}
+
+function withSignal(query, signal) {
+  if (signal && typeof query.abortSignal === "function") return query.abortSignal(signal);
+  return query;
+}
+
+async function existingProfileFromTables(client, authUser, signal) {
+  const { data: profile, error } = await withSignal(
+    client.from("profiles").select("*").eq("id", authUser.id),
+    signal,
+  ).maybeSingle();
+  if (error) throw error;
+  if (!profile) return null;
 
   let org = null;
   if (profile.org_id) {
-    const { data: orgData, error: orgError } = await client
-      .from("organizations")
-      .select("*")
-      .eq("id", profile.org_id)
-      .maybeSingle();
+    const { data: orgData, error: orgError } = await withSignal(
+      client.from("organizations").select("*").eq("id", profile.org_id),
+      signal,
+    ).maybeSingle();
     if (orgError) throw orgError;
     org = orgData;
   }
 
   const entitlementFilters = [`profile_id.eq.${authUser.id}`];
   if (profile.org_id) entitlementFilters.push(`org_id.eq.${profile.org_id}`);
-  const { data: entitlements = [], error: entitlementError } = await client
-    .from("entitlements")
-    .select("*")
-    .or(entitlementFilters.join(","))
-    .order("created_at", { ascending: false });
+  const { data: entitlements = [], error: entitlementError } = await withSignal(
+    client.from("entitlements").select("*").or(entitlementFilters.join(",")).order("created_at", { ascending: false }),
+    signal,
+  );
   if (entitlementError) throw entitlementError;
 
-  return mapProfile(applyEntitlement(profile, entitlements), org);
+  return mapProfile(applyEntitlement(profile, entitlements || []), org);
+}
+
+async function profileFor(authUser, signal) {
+  const client = requireSupabase();
+  const edge = await sessionProfileFromEdge(signal);
+  if (edge.found) {
+    if (edge.profile) return edge.profile;
+  } else {
+    const rpc = await sessionProfileFromRpc(client, signal);
+    if (rpc.found) {
+      if (rpc.profile) return rpc.profile;
+    } else {
+      const existing = await existingProfileFromTables(client, authUser, signal);
+      if (existing) return existing;
+    }
+  }
+
+  const metadata = authUser.user_metadata || {};
+  const createdByRpc = await completeRegistrationProfile(client, {
+    organizationName: metadata.organization_name,
+    inviteCode: metadata.invite_code,
+    signal,
+  });
+  if (createdByRpc) {
+    let createdOrg = null;
+    if (createdByRpc.org_id) {
+      const { data: orgData, error: orgError } = await withSignal(
+        client.from("organizations").select("*").eq("id", createdByRpc.org_id),
+        signal,
+      ).maybeSingle();
+      if (orgError) throw orgError;
+      createdOrg = orgData;
+    }
+    return mapProfile(createdByRpc, createdOrg);
+  }
+
+  const profilePayload = await buildProfilePayload(client, authUser, {
+    organizationName: metadata.organization_name,
+    inviteCode: metadata.invite_code,
+  });
+  const { data: created, error: createError } = await withSignal(
+    client.from("profiles").insert(profilePayload).select("*"),
+    signal,
+  ).single();
+  if (createError) throw createError;
+
+  let createdOrg = null;
+  if (created.org_id) {
+    const { data: orgData, error: orgError } = await withSignal(
+      client.from("organizations").select("*").eq("id", created.org_id),
+      signal,
+    ).maybeSingle();
+    if (orgError) throw orgError;
+    createdOrg = orgData;
+  }
+  return mapProfile(created, createdOrg);
 }
 
 function mapProfile(profile, org) {
@@ -255,11 +302,12 @@ async function buildProfilePayload(client, authUser, { organizationName, inviteC
   };
 }
 
-async function completeRegistrationProfile(client, { organizationName, inviteCode }) {
-  const { data, error } = await client.rpc("complete_registration_profile", {
+async function completeRegistrationProfile(client, { organizationName, inviteCode, signal }) {
+  const query = withSignal(client.rpc("complete_registration_profile", {
     organization_name: String(organizationName || "").trim() || null,
     invite_code: String(inviteCode || "").trim().toUpperCase() || null,
-  });
+  }), signal);
+  const { data, error } = await query;
   if (!error) return data;
   if (error.code === "PGRST202" || /complete_registration_profile/i.test(error.message || "")) {
     return null;
@@ -267,10 +315,11 @@ async function completeRegistrationProfile(client, { organizationName, inviteCod
   throw error;
 }
 
-async function verifiedProfile(authUser) {
+async function verifiedProfile(authUser, signal) {
   try {
-    return await withAuthTimeout(() => profileFor(authUser));
+    return await profileFor(authUser, signal);
   } catch (error) {
+    if (error?.type === "session_recovery") throw error;
     // The credentials/session were verified. A database or entitlement failure must not
     // masquerade as bad credentials, and must never grant access on incomplete data.
     throw sessionRecoveryError(error, "Signed in, but account details could not load. Retry connection.");
@@ -279,32 +328,30 @@ async function verifiedProfile(authUser) {
 
 export const supabaseAuth = {
   async me() {
-    const client = requireSupabase();
-    const { data: sessionData, error: sessionError } = await client.auth.getSession();
-    if (sessionError) {
-      if (isSignedOutError(sessionError)) throw signedOutError();
-      throw sessionRecoveryError(sessionError);
-    }
-    if (!sessionData?.session) throw signedOutError();
+    return withAuthTimeout(async (signal) => {
+      const client = requireSupabase();
+      const { data: sessionData, error: sessionError } = await client.auth.getSession();
+      if (sessionError) {
+        if (isSignedOutError(sessionError)) throw signedOutError();
+        throw sessionRecoveryError(sessionError);
+      }
+      if (!sessionData?.session) throw signedOutError();
 
-    const { data, error } = await client.auth.getUser();
-    if (error) {
-      if (isSignedOutError(error)) throw signedOutError();
-      throw sessionRecoveryError(error);
-    }
-    if (!data?.user) throw signedOutError();
-    return verifiedProfile(data.user);
+      const authUser = sessionData.session.user;
+      if (!authUser) throw signedOutError();
+      return verifiedProfile(authUser, signal);
+    });
   },
 
   async loginViaEmailPassword(email, password) {
     const client = requireSupabase();
-    const { data, error } = await withAuthTimeout(() => client.auth.signInWithPassword({
+    const { data, error } = await withAuthTimeout((signal) => client.auth.signInWithPassword({
       email: normalizeEmail(email),
       password,
     }));
     if (error) throw error;
     if (!data?.user || !data?.session) throw signedOutError();
-    return verifiedProfile(data.user);
+    return withAuthTimeout((signal) => verifiedProfile(data.user, signal));
   },
 
   async register({ email, password, organizationName, inviteCode }) {

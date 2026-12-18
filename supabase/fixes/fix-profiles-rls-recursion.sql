@@ -7,6 +7,7 @@ language sql
 stable
 security definer
 set search_path = public
+set row_security = off
 as $$
   select coalesce((select is_platform_admin from public.profiles where id = auth.uid()), false);
 $$;
@@ -17,6 +18,7 @@ language sql
 stable
 security definer
 set search_path = public
+set row_security = off
 as $$
   select org_id from public.profiles where id = auth.uid();
 $$;
@@ -27,6 +29,7 @@ language sql
 stable
 security definer
 set search_path = public
+set row_security = off
 as $$
   select org_role from public.profiles where id = auth.uid();
 $$;
@@ -104,3 +107,7 @@ create policy "memberships read own org"
     or profile_id = auth.uid()
     or org_id = public.current_profile_org_id()
   );
+
+grant execute on function public.current_is_platform_admin() to anon, authenticated;
+grant execute on function public.current_profile_org_id() to anon, authenticated;
+grant execute on function public.current_profile_org_role() to anon, authenticated;

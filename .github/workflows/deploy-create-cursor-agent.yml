@@ -9,7 +9,10 @@ on:
       - "supabase/functions/cursor-agent-session/**"
       - "supabase/functions/nec-accuracy-chat/**"
       - "supabase/functions/daily-reliability-scan/**"
+      - "supabase/functions/get-session-profile/**"
       - "supabase/functions/_shared/**"
+      - "supabase/migrations/20261218163000_fix_session_profile_rls.sql"
+      - "scripts/apply-session-rls.mjs"
       - ".github/workflows/deploy-create-cursor-agent.yml"
   workflow_dispatch:
 
@@ -62,12 +65,21 @@ jobs:
           fi
           echo "Supabase access token is valid for project ${PROJECT_REF}."
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Apply session RLS SQL
+        run: node scripts/apply-session-rls.mjs
+
       - name: Deploy Cursor Edge Functions
         run: |
           supabase functions deploy create-cursor-agent --project-ref "$PROJECT_REF" --use-api
           supabase functions deploy cursor-agent-session --project-ref "$PROJECT_REF" --use-api
           supabase functions deploy nec-accuracy-chat --project-ref "$PROJECT_REF" --use-api
           supabase functions deploy daily-reliability-scan --project-ref "$PROJECT_REF" --use-api
+          supabase functions deploy get-session-profile --project-ref "$PROJECT_REF" --use-api
 
       - name: Reminder for Cursor secrets
         run: |
