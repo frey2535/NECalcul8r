@@ -20,6 +20,15 @@
     <div id="root"></div>
     <script>
       (function () {
+        var host = window.location.hostname;
+        var isLocal = host === "localhost" || host === "127.0.0.1" || host === "[::1]" || /\.localhost$/.test(host);
+        // GitHub Pages custom domains do not always enforce HTTPS. Auth, SW, and
+        // PWA install require a secure origin.
+        if (window.location.protocol === "http:" && !isLocal) {
+          window.location.replace("https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash);
+          return;
+        }
+
         var redirect = sessionStorage.getItem("necalcul8r_redirect");
         if (redirect) {
           sessionStorage.removeItem("necalcul8r_redirect");
@@ -40,10 +49,30 @@
             if (!next || !next.sha || next.sha === currentSha) return;
             if (sessionStorage.getItem(reloadKey) === next.sha) return;
             sessionStorage.setItem(reloadKey, next.sha);
-            var url = new URL(window.location.href);
-            url.searchParams.set("t", String(Date.now()));
-            url.searchParams.set("build", next.sha);
-            window.location.replace(url.toString());
+            var finish = function () {
+              var url = new URL(window.location.href);
+              url.searchParams.set("t", String(Date.now()));
+              url.searchParams.set("build", next.sha);
+              window.location.replace(url.toString());
+            };
+            var clear = Promise.resolve();
+            try {
+              if (window.caches && caches.keys) {
+                clear = caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (key) { return caches.delete(key); }));
+                });
+              }
+            } catch (_err) { /* ignore */ }
+            try {
+              if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+                clear = clear.then(function () {
+                  return navigator.serviceWorker.getRegistrations();
+                }).then(function (regs) {
+                  return Promise.all(regs.map(function (reg) { return reg.unregister(); }));
+                });
+              }
+            } catch (_err) { /* ignore */ }
+            Promise.resolve(clear).then(finish, finish);
           })
           .catch(function () { /* ignore offline/boot races */ });
       })();

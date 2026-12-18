@@ -1,4 +1,4 @@
-const CACHE = "necalcul8r-shell-v11";
+const CACHE = "necalcul8r-shell-v12";
 const SHELL_ASSETS = ["/logo.png", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {
@@ -52,7 +52,21 @@ self.addEventListener("fetch", (event) => {
 
   event.respondWith(
     fetch(networkRequest)
-      .then((response) => {
+      .then(async (response) => {
+        if (isNavigation && response.status === 404) {
+          // GitHub Pages has no SPA rewrite. Serve the app shell so React Router
+          // can keep /calculator/:id, PWA shortcuts, and refreshed deep links.
+          const index = await fetch(new Request("/index.html", { cache: "no-store" }));
+          if (index.ok) {
+            return new Response(await index.blob(), {
+              status: 200,
+              headers: {
+                "Content-Type": "text/html; charset=utf-8",
+                "Cache-Control": "no-store",
+              },
+            });
+          }
+        }
         if (response.status === 404 && isAppAsset && url.pathname.endsWith(".js")) {
           return new Response(
             "window.location.replace('/?t=' + Date.now());\nexport default {};",
