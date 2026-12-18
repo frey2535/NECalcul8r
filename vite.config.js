@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { collectSpaFallbackRoutes, writeSpaFallbackFiles } from "./scripts/spaFallbackRoutes.mjs";
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -17,35 +18,6 @@ const buildSha = [
 const builtAt = buildSha === "local"
   ? "local"
   : (process.env.VITE_APP_BUILT_AT || process.env.BUILD_TIME || new Date().toISOString());
-
-const spaFallbackRoutes = [
-  "login",
-  "register",
-  "forgot-password",
-  "reset-password",
-  "from-buildr",
-  "landing",
-  "privacy",
-  "terms",
-  "eula",
-  "purchase",
-  "projects",
-  "history",
-  "new-analysis",
-  "results",
-  "profile",
-  "nec-tables",
-  "admin/users",
-  "admin/audit",
-  "admin/reports",
-  "admin/coverage",
-  "admin/codebook",
-  "admin/verification",
-  "admin/calculator-tiers",
-  "admin/revenue",
-  "accuracy-assistant",
-  "admin/cursor-agent",
-];
 
 function buildVersionPlugin() {
   return {
@@ -69,11 +41,7 @@ function buildVersionPlugin() {
       // Ensure the built index always carries the commit SHA even if transformIndexHtml was skipped.
       const html = fs.readFileSync(indexPath, "utf8").replace(/%NECALCUL8R_BUILD_SHA%/g, buildSha);
       fs.writeFileSync(indexPath, html);
-      for (const route of spaFallbackRoutes) {
-        const routeDir = path.join(outDir, route);
-        fs.mkdirSync(routeDir, { recursive: true });
-        fs.copyFileSync(indexPath, path.join(routeDir, "index.html"));
-      }
+      writeSpaFallbackFiles(outDir, html, collectSpaFallbackRoutes(rootDir));
     },
   };
 }

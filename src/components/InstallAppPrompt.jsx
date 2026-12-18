@@ -45,7 +45,14 @@ export default function InstallAppPrompt() {
     const onPrompt = (event) => {
       event.preventDefault();
       setDeferred(event);
-      if (!wasDismissedRecently()) { setOpen(true); void trackPwaEvent("install_prompt_shown"); }
+      // Desktop Chrome fires beforeinstallprompt on first paint and a modal
+      // covering the landing page looks like the site is broken. Keep the
+      // event for Profile → Install; auto-open only on phones.
+      const { isMobile } = getInstallPlatform();
+      if (isMobile && !wasDismissedRecently()) {
+        setOpen(true);
+        void trackPwaEvent("install_prompt_shown");
+      }
     };
     const onForceShow = () => {
       if (!isNativeApp()) setOpen(true);

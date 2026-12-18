@@ -8,6 +8,12 @@
   <body>
     <script>
       (function () {
+        // Last-resort GitHub Pages fallback. Production builds overwrite this
+        // file with the real app shell so React Router can keep the path.
+        if (location.protocol === "http:" && location.hostname !== "localhost") {
+          location.replace("https://" + location.host + location.pathname + location.search + location.hash);
+          return;
+        }
         sessionStorage.setItem(
           "necalcul8r_redirect",
           window.location.pathname + window.location.search + window.location.hash

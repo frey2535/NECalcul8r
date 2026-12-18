@@ -73,14 +73,14 @@ runInNewContext(readFileSync(new URL("../public/sw.js", import.meta.url), "utf8"
     clients: {
       claim: async () => { claims++; },
       matchAll: async () => [{
-        url: "https://necalcul8r.currentflowconsulting.org/login?sw=necalcul8r-shell-v11",
+        url: "https://necalcul8r.currentflowconsulting.org/login?sw=necalcul8r-shell-v12",
         navigate: async () => { navigationCount++; },
         postMessage: () => { messages++; },
       }],
     },
   },
   caches: {
-    keys: async () => ["necalcul8r-shell-v10", "necalcul8r-shell-v11", "other-cache"],
+    keys: async () => ["necalcul8r-shell-v10", "necalcul8r-shell-v11", "necalcul8r-shell-v12", "other-cache"],
     delete: async (key) => { deleted.push(key); return true; },
   },
   URL,
@@ -93,7 +93,12 @@ for (let i = 0; i < 2; i++) {
 assert.equal(claims, 2);
 assert.equal(navigationCount, 0, "activation never navigates open login forms");
 assert.equal(messages, 0, "activation never requests another refresh");
-assert.deepEqual(deleted, ["necalcul8r-shell-v10", "necalcul8r-shell-v10"]);
+assert.deepEqual(deleted, [
+  "necalcul8r-shell-v10",
+  "necalcul8r-shell-v11",
+  "necalcul8r-shell-v10",
+  "necalcul8r-shell-v11",
+]);
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const pwa = read("../src/lib/pwa.js");
