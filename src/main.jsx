@@ -5,6 +5,18 @@ import '@/index.css'
 import { registerServiceWorker } from '@/lib/pwa'
 import { startPwaAnalytics } from '@/lib/pwaAnalytics'
 
+function isLocalHost(hostname) {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || /\.localhost$/.test(hostname);
+}
+
+// GitHub Pages custom domains still serve HTTP unless Enforce HTTPS is on.
+// Do not boot React/auth/SW on http: — in-flight getUser() aborts on the
+// upgrade and surfaces as "Unable to verify your session".
+if (typeof window !== "undefined" && window.location.protocol === "http:" && !isLocalHost(window.location.hostname)) {
+  window.location.replace(
+    "https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash
+  );
+} else {
 registerServiceWorker()
 startPwaAnalytics()
 
@@ -21,3 +33,4 @@ try {
 ReactDOM.createRoot(document.getElementById('root')).render(
   <App />
 )
+}

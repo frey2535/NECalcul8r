@@ -280,6 +280,13 @@ async function verifiedProfile(authUser) {
 export const supabaseAuth = {
   async me() {
     const client = requireSupabase();
+    const { data: sessionData, error: sessionError } = await client.auth.getSession();
+    if (sessionError) {
+      if (isSignedOutError(sessionError)) throw signedOutError();
+      throw sessionRecoveryError(sessionError);
+    }
+    if (!sessionData?.session) throw signedOutError();
+
     const { data, error } = await client.auth.getUser();
     if (error) {
       if (isSignedOutError(error)) throw signedOutError();

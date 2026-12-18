@@ -1,10 +1,36 @@
+const INVALID_SESSION_CODES = new Set([
+  "session_not_found",
+  "session_expired",
+  "refresh_token_not_found",
+  "refresh_token_already_used",
+  "user_not_found",
+  "bad_jwt",
+  "invalid_jwt",
+  "invalid_token",
+]);
+
+function errorCode(error) {
+  return error?.code || error?.error_code || error?.cause?.code || error?.cause?.error_code || "";
+}
+
 // A network/database failure is not proof that a session ended.
 export function isSignedOutError(error) {
   if (!error || error.type === "session_recovery") return false;
-  return error.type === "signed_out"
-    || error.name === "AuthSessionMissingError"
-    || ["session_not_found", "session_expired", "refresh_token_not_found", "refresh_token_already_used", "user_not_found"].includes(error.code)
-    || (error.status === 401 && error.message === "Authentication required");
+  if (error.type === "signed_out" || error.name === "AuthSessionMissingError") return true;
+  if (INVALID_SESSION_CODES.has(errorCode(error))) return true;
+  if (error.status === 401 && error.message === "Authentication required") return true;
+  if (error.status === 401 && error.name === "AuthApiError") return true;
+  if (error.status === 403 && errorCode(error) === "bad_jwt") return true;
+  return false;
+}
+
+export function isRetryableAuthError(error) {
+  if (!error || error.type === "signed_out" || isSignedOutError(error)) return false;
+  const names = [error.name, error.cause?.name].filter(Boolean);
+  const message = [error.message, error.cause?.message].filter(Boolean).join(" ");
+  return names.includes("AuthRetryableFetchError")
+    || names.includes("AbortError")
+    || /Failed to fetch|NetworkError|Load failed|aborted|AbortError/i.test(message);
 }
 
 export function signedOutError() {
@@ -37,7 +63,15 @@ export function createSessionChecks({ readUser, onSuccess, onFailure, onSettled,
     check() {
       if (pending) return pending;
       const attempt = ++generation;
-      pending = withAuthTimeout(readUser, timeoutMs)
+      pending = withAuthTimeout(async () => {
+        try {
+          return await readUser();
+        } catch (error) {
+          if (!isRetryableAuthError(error)) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return await readUser();
+        }
+      }, timeoutMs)
         .then((user) => {
           if (attempt !== generation) return null;
           onSuccess(user);

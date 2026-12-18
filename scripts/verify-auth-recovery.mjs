@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { createSessionChecks, isSignedOutError, signedOutError, sessionRecoveryError } from "../src/lib/authRecovery.js";
+import { createSessionChecks, isSignedOutError, isRetryableAuthError, signedOutError, sessionRecoveryError } from "../src/lib/authRecovery.js";
 
 // Real SDK errors and app profile errors must be distinguished.
 assert.equal(isSignedOutError(signedOutError()), true);
@@ -10,6 +10,18 @@ assert.equal(isSignedOutError({ code: "session_not_found" }), true);
 assert.equal(isSignedOutError({ status: 503, message: "service unavailable" }), false);
 assert.equal(isSignedOutError({ name: "AuthRetryableFetchError", status: 0 }), false);
 assert.equal(isSignedOutError(sessionRecoveryError({ status: 401 })), false);
+assert.equal(isSignedOutError({ code: "bad_jwt", status: 403 }), true);
+assert.equal(isSignedOutError({ name: "AuthApiError", status: 401 }), true);
+assert.equal(isRetryableAuthError({ name: "AuthRetryableFetchError", status: 0 }), true);
+assert.equal(isRetryableAuthError({ name: "AbortError", message: "signal is aborted" }), true);
+assert.equal(isRetryableAuthError(sessionRecoveryError({ name: "AbortError" })), true);
+assert.equal(isRetryableAuthError(signedOutError()), false);
+assert.equal(isRetryableAuthError({ status: 503, message: "service unavailable" }), false);
+
+const unconfigured = readFileSync(new URL("../src/api/base44Client.js", import.meta.url), "utf8");
+assert.match(unconfigured, /me: async \(\) => \{ throw signedOutError\(\); \}/);
+assert.match(readFileSync(new URL("../src/api/supabaseAuth.js", import.meta.url), "utf8"), /client\.auth\.getSession\(\)/);
+assert.match(readFileSync(new URL("../src/main.jsx", import.meta.url), "utf8"), /protocol === "http:"/);
 
 let resolve, reject, calls = 0;
 const events = [];
@@ -59,6 +71,25 @@ const timed = createSessionChecks({
 });
 assert.equal(await timed.check(), null);
 assert.equal(timedEvents[0].type, "session_recovery");
+
+let retryableCalls = 0;
+const retried = createSessionChecks({
+  readUser: async () => {
+    retryableCalls += 1;
+    if (retryableCalls === 1) {
+      const err = new Error("Failed to fetch");
+      err.name = "AuthRetryableFetchError";
+      throw err;
+    }
+    return admin;
+  },
+  onSuccess: (user) => events.push(["retry-success", user]),
+  onFailure: (error) => events.push(["retry-failure", error]),
+  onSettled: () => {},
+  timeoutMs: 2000,
+});
+assert.equal(await retried.check(), admin);
+assert.equal(retryableCalls, 2, "transient fetch abort/failure is retried once");
 
 // Execute the production service worker activation handler twice, as happens
 // after a manual refresh/re-registration, with an open sign-in form.

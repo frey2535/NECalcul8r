@@ -8,6 +8,7 @@ import { supabaseEntities } from "./supabaseEntities";
 import { supabaseIntegrations } from "./supabaseIntegrations";
 import { invokeSupabaseFunction } from "./supabaseFunctions";
 import { isLocalAuthFallbackEnabled, isProductionAuthMisconfigured, isSupabaseConfigured } from "./supabaseClient";
+import { signedOutError } from "../lib/authRecovery";
 import { ARTICLE_VERIFICATION_SEED } from "@/data/seedArticleVerifications";
 
 if (isLocalAuthFallbackEnabled) seedIfNeeded(ARTICLE_VERIFICATION_SEED);
@@ -17,7 +18,9 @@ function productionAuthConfigError() {
 }
 
 const unconfiguredAuth = {
-  me: productionAuthConfigError,
+  // Hosted previews without Supabase env must still show the public landing
+  // page. Login/register keep the configuration error.
+  me: async () => { throw signedOutError(); },
   loginViaEmailPassword: productionAuthConfigError,
   register: productionAuthConfigError,
   resetPasswordRequest: productionAuthConfigError,
