@@ -66,7 +66,7 @@
 | **Dark Mode** | ✅ Yes | CSS vars + `.dark` class auto-applied per system preference. |
 | **PWA Manifest** | ✅ Present | `public/manifest.json` is linked from `index.html` and includes 192×192, 512×512, maskable, and shortcut metadata. |
 | **Service Worker** | ✅ Present | `public/sw.js` provides install/update support; `build-version.json` is generated during build for PR-deployed update detection. |
-| **Install Prompt** | ✅ Mounted | `InstallAppPrompt` is mounted in `App.jsx`; it auto-opens on mobile web and responds to Profile → Install. |
+| **Install Prompt** | ✅ Mounted | `InstallAppPrompt` is mounted in `App.jsx`. It never auto-opens on first paint (covers the landing page). Profile → Install still opens it. |
 | **Update Cache Policy** | ✅ Present | `public/_headers` revalidates `index.html`, `sw.js`, and `build-version.json`; hashed assets remain immutable. |
 
 ---
